@@ -1,6 +1,10 @@
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
+from matplotlib.legend_handler import HandlerTuple
+import os
 
 
 def ols_svd(X, y):
@@ -162,3 +166,107 @@ def summarize_bootstrap(coef, bootstrap_coefs: NDArray[np.float64],
         },
         index=list(names),
     )
+
+
+def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64],
+                    y_col: str, x_col: str, g_col: str, x_label: str,
+                    labels: tuple = ("Not Action", "Action"), level: float = 0.95):
+    """
+    Plot the data with each group's fitted ANCOVA line and a bootstrap
+    confidence band around it.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        The data the model was fit to. It must contain `y_col`, `x_col` and `g_col`.
+    coef : array-like
+        Coefficients from the full-data fit, e.g. fit_ancova(...)["coef"].
+        Four values [b0, b1, b2, b3] mean the model has the interaction term.
+        Three values [b0, b1, b2] mean it doesn't.
+    bootstrap_coefs : NDArray[np.float64]
+        Output of `bootstrap_ancova_coefs` for the same model and columns,
+        with shape (n_samples, len(coef)).
+    y_col : str
+        Name of the response column (y-axis).
+    x_col : str
+        Name of the covariate column (x-axis).
+    g_col : str
+        Name of the 0/1 group indicator column.
+    x_label: str
+        Label to use for x-axis
+    labels : tuple of str, default ("Not Action", "Action")
+        Legend labels for group 0 and group 1, in that order.
+    level : float, default 0.95
+        Confidence level for the band.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes containing the plot.
+
+    Raises
+    ------
+    KeyError
+        If `y_col`, `x_col` or `g_col` is not a column of `df`.
+    ValueError
+        If `coef` doesn't have 3 or 4 values, or `bootstrap_coefs` doesn't
+        have one column per coefficient.
+    """
+    for c in (y_col, x_col, g_col):
+        if c not in df.columns:
+            raise KeyError(f"Column '{c}' not found in DataFrame.")
+    coef = np.asarray(coef, dtype=float)
+    bootstrap_coefs = np.asarray(bootstrap_coefs, dtype=float)
+    if coef.size not in (3, 4):
+        raise ValueError("`coef` must have 3 values (no interaction) or 4 values (with interaction).")
+    if bootstrap_coefs.ndim != 2 or bootstrap_coefs.shape[1] != coef.size:
+        raise ValueError("`bootstrap_coefs` must have one column per coefficient in `coef`.")
+    interaction = coef.size == 4
+
+    data = df[[y_col, x_col, g_col]].dropna()
+    
+    _, ax = plt.subplots(figsize=(7, 5))
+
+    colors = ["#257de0", "#f47230"]  # blue, orange
+    alpha = (1 - level) / 2
+    handles, names = [], []
+
+    for v, lab, c in zip((0, 1), labels, colors):
+        sub = data[data[g_col] == v]
+        if sub.empty:
+            continue
+
+        ax.scatter(sub[x_col], sub[y_col], s=22, color=c, alpha=0.4, edgecolor="none", zorder=1)
+
+        # Design matrix along a grid of x values, in the same column order as fit_ancova
+        grid = np.linspace(sub[x_col].min(), sub[x_col].max(), 200)
+        columns = [np.ones_like(grid), np.full_like(grid, v), grid]
+        if interaction:
+            columns.append(v * grid)
+        G = np.column_stack(columns)
+
+        fitted = G @ coef                     # line from the full-data fit
+        boot_lines = bootstrap_coefs @ G.T    # one line per bootstrap sample
+        lower, upper = np.percentile(boot_lines, [100 * alpha, 100 * (1 - alpha)], axis=0)
+
+        band = ax.fill_between(grid, lower, upper, color=c, alpha=0.25, linewidth=0, zorder=2)
+        line, = ax.plot(grid, fitted, color=c, linewidth=2.5, zorder=3,
+                        path_effects=[pe.Stroke(linewidth=4.5, foreground="white"), pe.Normal()])
+        handles.append((band, line))
+        names.append(f"{lab} (n={len(sub)})")
+
+    # One legend entry per group, showing the line drawn over its band
+    ax.legend(handles, names, handler_map={tuple: HandlerTuple(ndivide=None)},
+              title=f"Fitted line and {level:.0%} bootstrap CI", alignment="left",
+              frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
+    ax.set_xlabel(x_col)
+    ax.set_ylabel(y_col)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(color="#e5e5e5", linewidth=0.8)
+    ax.set_axisbelow(True)
+
+    plt.tight_layout()
+
+    save_path = os.path.join('..', 'figures', f'ancova_model.png')
+    plt.savefig(save_path)
+    plt.show()
