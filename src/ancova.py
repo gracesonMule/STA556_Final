@@ -259,7 +259,7 @@ def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64]
     ax.legend(handles, names, handler_map={tuple: HandlerTuple(ndivide=None)},
               title=f"Fitted line and {level:.0%} bootstrap CI", alignment="left",
               frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
-    ax.set_xlabel(x_col)
+    ax.set_xlabel(x_label)
     ax.set_ylabel(y_col)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(color="#e5e5e5", linewidth=0.8)
