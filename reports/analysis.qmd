@@ -1,0 +1,96 @@
+---
+title: "IMDb Analysis Report"
+author: "Graceson Mule"
+format: html
+jupyter: python3
+---
+
+
+```{python}
+#| echo: False
+import pandas as pd
+import numpy as np
+import os
+
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path("../src").resolve()))
+from util_functions import *
+from ancova import *
+```
+
+
+
+```{python}
+#| echo: False
+csv_path = os.path.join('..', 'data', 'raw', 'ratings.csv')
+imdb_data = pd.read_csv(
+    csv_path,
+    parse_dates=["Date Rated", "Release Date"],
+    dtype={"Title Type": "category", "Runtime (mins)": "Int64", "Year": "Int64", "Num Votes": "Int64"},
+)
+
+imdb_clean = clean_data(df=imdb_data)
+imdb_clean = add_is_action(df=imdb_clean)
+
+n_row = imdb_clean.shape[0]
+n_col = imdb_clean.shape[1]
+
+na_sum = imdb_clean.isna().sum().sum()
+
+id_is_unique = imdb_clean['Const'].is_unique
+
+columns = imdb_clean.columns.tolist()
+columns = ", ".join(f"{col}" for col in columns)
+
+col_types = imdb_clean.dtypes.to_dict()
+col_types = ", ".join(f"{key}={value}" for key, value in col_types.items())
+```
+
+# Project Scope
+
+For this project, the ratings.csv dataset will be analyzed. The ratings.csv dataset is a dataset containing IMDb movie ratings. The goal of this project is to determine if it is possible to predict the rating of action and non-action films. This project uses an ANCOVA model to predict `IMDb Rating` and uses bootstrapping to estimate model coefficients. The dataset after being cleaned contains `{python} n_row` observations and `{python} n_col` columns. The dataset contains `{python} na_sum.item()` NA values. The columns of the dataset include: `{python} columns`. The columns have the following types: `{python} col_types`.  The `is_action` is a post processing variable that indicates if the word "Action" is used in a movies `Genres`. The dataset is further filtered to include only movie `Title Type`. `Const` is the primary key of the dataset and represents the IMDb identifier, and it `{python} "is" if id_is_unique else "is not"` unique. `Your Rating` represents the rating that the author of the dataset gave the film and will not be considered as it only represents a single individual and not the population.
+
+# EDA
+To determine what contniuous predictor should be paired with `is_action` in ANCOVA model. The following plots show the distribution of `is_action`, the distribution of number of votes a movie got (`Num Votes`) separated by `is_action`, and a plot showing the `IMDb Rating` vs `Num Votes` grouped by `is_action`.
+
+```{python}
+#| echo: False
+plot_boxplot_by_is_action(df=imdb_clean, response="IMDb Rating")
+```
+
+Plotting the `IMDb Rating` by `is_action` does not show much difference in `IMDb Rating` motivating the need to include and predictor variable.
+
+```{python}
+#| echo: False
+plot_votes_hist_by_is_action(df=imdb_clean)
+```
+
+Plotting the $log(\log \text{Num Votes})$ histograms separated by whether movie is an action film or not does show a difference in the distribution of $log(\log \text{Num Votes})$ and the mean. Based on these results, `Num Votes` seemed like promosing predictor to explore.
+
+```{python}
+#| echo: False
+plot_rating_vs_votes(df=imdb_clean)
+```
+
+Plotting the $log(\log \text{Num Votes})$ against the `IMDb Rating`, separated by `is_action` shows an interesting relationship. Visually, it appears that the $log(\log \text{Num Votes})$ can be used to predict `IMDb Rating` in a linear model. Additionaly, it also seems that wether or not it is an action film affects the slope.
+
+# Model Fitting
+
+Based on the information in the EDA section, the ANCOVA model is constructed using $log(\log \text{Num Votes})$ and `is_action`. Because it visually appeared that action movies have a different slope than non-action movies, an intercept term is considered. The model coefficients are fit using 2000 boostrap replicants where the data is sampled with replacement 2000 times and new model coefficients are estimated each time. The coefficients chosen are the mean of the bootstrap replicants. The full model coeffecients along with the bootstrap standard error and confidence intervals are reported below.
+
+```{python}
+#| echo: False
+
+imdb_clean["log_votes"] = np.log(imdb_clean["Num Votes"])
+data = imdb_clean[["IMDb Rating", "log_votes", "is_action"]].dropna().copy()
+
+fit = fit_ancova(data["IMDb Rating"], data["log_votes"], data["is_action"])
+boot = bootstrap_ancova_coefs(data, n_samples=2000, y_col="IMDb Rating",
+                              x_col="log_votes", g_col="is_action")
+boot_summary = summarize_bootstrap(boot, names=["(Intercept)", "is_action", "log_votes", "is_action:log_votes"])
+print(boot_summary)
+```
+
+The $log(\log \text{Num Votes})$ coefficients are transformed by exponentiating to interpret values in terms of `Num Votes`. The estimated mean `IMDb Rating` for non-action films is `{python} np.exp(boot_summary["(Intercept)"].values)`. The estimated difference in mean `IMDb Rating` for action films is `{python} np.exp(boot_summary["is_action"].values)` ratings lower. For evey one vote increase in `Num Votes` we expect a `{python} np.exp(boot_summary["log_votes"].values)` `{python} "increase" if np.exp(boot_summary["log_votes"].values) > 0 else "decrease"` in `IMDb rating` for non-action movies. The estimated mean difference in the slope for action movies is `{python} np.exp(boot_summary["is_action:log_votes"].values)` `{python} "more" if np.exp(boot_summary["log_votes"].values) > 0 else "less"` than action films. The bootstrap standard errors for the model are small and none of the 95\% confidence intervals contain 0, meaning that all predictors are significant at the 95\% confidence level.
