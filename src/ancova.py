@@ -24,14 +24,6 @@ def fit_ancova(y, x, g, interaction: bool = True):
     With interaction=False (R: lm(y ~ g + x)):
         y = b0 + b1*g + b2*x + error
 
-    g is a 0/1 group indicator, and group 0 is the reference (baseline) group:
-        b0 : group 0's predicted y at x = 0                                (R: "(Intercept)")
-        b1 : offset, group 1 minus group 0 at x = 0                        (R: "g")
-        b2 : slope of x in group 0 (the shared slope if interaction=False)  (R: "x")
-        b3 : group 1's slope minus group 0's slope, so group 1's slope
-             is b2 + b3                                                     (R: "g:x")
-    Without the interaction the lines are parallel, so b1 is the same gap at every x.
-
     Parameters
     ----------
     y, x, g : array-like
@@ -128,36 +120,39 @@ def bootstrap_ancova_coefs(df: pd.DataFrame, n_samples: int, y_col: str, x_col: 
     return bootstrap_coefs
 
 
-def summarize_bootstrap(coef, bootstrap_coefs: NDArray[np.float64],
-                        names=None, level: float = 0.95) -> pd.DataFrame:
+def summarize_bootstrap(bootstrap_coefs: NDArray[np.float64], names=None, level: float = 0.95,
+                        fit_coef=None) -> pd.DataFrame:
     """
-    Report each coefficient's estimate, bootstrap standard error and
-    percentile confidence interval.
+    Report each coefficient's bootstrap estimate (the mean of the bootstrap
+    coefficients), bootstrap standard error and percentile confidence interval.
 
     Parameters
     ----------
-    coef : array-like
-        Coefficients from the fit on the full data, e.g. fit_ancova(...)["coef"].
     bootstrap_coefs : NDArray[np.float64]
-        Output of `bootstrap_ancova_coefs`.
+        Output of `bootstrap_ancova_coefs`, with shape (n_samples, n_coef).
     names : list of str, optional
-        Row labels, in the same order as `coef`. Defaults to "b0", "b1", ...
+        Row labels, in the same order as the coefficients. Defaults to "b0", "b1", ...
     level : float, default 0.95
         Confidence level for the percentile interval.
+    fit_coef : array-like, optional
+        Coefficients from the fit on the full data, e.g. fit_ancova(...)["coef"].
+        If given, they are added as a "full_fit" column for comparison.
 
     Returns
     -------
     pd.DataFrame
         One row per coefficient with these columns:
-        "estimate" (the full-data estimate), "boot_se" (the bootstrap standard
-        error), and "ci_lower" and "ci_upper" (the percentile interval bounds).
+        "estimate" (the mean of the bootstrap coefficients), "boot_se" (the
+        bootstrap standard error), "ci_lower" and "ci_upper" (the percentile
+        interval bounds), and "full_fit" if `fit_coef` was given.
     """
-    coef = np.asarray(coef, dtype=float)
+    bootstrap_coefs = np.asarray(bootstrap_coefs, dtype=float)
+    coef = bootstrap_coefs.mean(axis=0)  # model coefficients: mean of the bootstrap coefficients
     if names is None:
         names = [f"b{i}" for i in range(len(coef))]
     alpha = (1 - level) / 2
     lower, upper = np.percentile(bootstrap_coefs, [100 * alpha, 100 * (1 - alpha)], axis=0)
-    return pd.DataFrame(
+    summary = pd.DataFrame(
         {
             "estimate": coef,
             "boot_se": bootstrap_coefs.std(axis=0, ddof=1),
@@ -166,26 +161,26 @@ def summarize_bootstrap(coef, bootstrap_coefs: NDArray[np.float64],
         },
         index=list(names),
     )
+    if fit_coef is not None:
+        summary["full_fit"] = np.asarray(fit_coef, dtype=float)
+    return summary
 
 
-def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64],
+def plot_ancova_fit(df: pd.DataFrame, bootstrap_coefs: NDArray[np.float64],
                     y_col: str, x_col: str, g_col: str, x_label: str,
                     labels: tuple = ("Not Action", "Action"), level: float = 0.95):
     """
-    Plot the data with each group's fitted ANCOVA line and a bootstrap
-    confidence band around it.
+    Plot the data with each group's ANCOVA line, using the mean of the
+    bootstrap coefficients, and a bootstrap confidence band around it.
 
     Parameters
     ----------
     df : pd.DataFrame
         The data the model was fit to. It must contain `y_col`, `x_col` and `g_col`.
-    coef : array-like
-        Coefficients from the full-data fit, e.g. fit_ancova(...)["coef"].
-        Four values [b0, b1, b2, b3] mean the model has the interaction term.
-        Three values [b0, b1, b2] mean it doesn't.
     bootstrap_coefs : NDArray[np.float64]
-        Output of `bootstrap_ancova_coefs` for the same model and columns,
-        with shape (n_samples, len(coef)).
+        Output of `bootstrap_ancova_coefs`, with shape (n_samples, 4) for the
+        model with the interaction term or (n_samples, 3) without it.
+        The plotted line uses the mean of these coefficients.
     y_col : str
         Name of the response column (y-axis).
     x_col : str
@@ -199,28 +194,21 @@ def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64]
     level : float, default 0.95
         Confidence level for the band.
 
-    Returns
-    -------
-    matplotlib.axes.Axes
-        The axes containing the plot.
-
     Raises
     ------
     KeyError
         If `y_col`, `x_col` or `g_col` is not a column of `df`.
     ValueError
-        If `coef` doesn't have 3 or 4 values, or `bootstrap_coefs` doesn't
-        have one column per coefficient.
+        If `bootstrap_coefs` isn't a 2-D array with 3 or 4 columns.
     """
     for c in (y_col, x_col, g_col):
         if c not in df.columns:
             raise KeyError(f"Column '{c}' not found in DataFrame.")
-    coef = np.asarray(coef, dtype=float)
     bootstrap_coefs = np.asarray(bootstrap_coefs, dtype=float)
-    if coef.size not in (3, 4):
-        raise ValueError("`coef` must have 3 values (no interaction) or 4 values (with interaction).")
-    if bootstrap_coefs.ndim != 2 or bootstrap_coefs.shape[1] != coef.size:
-        raise ValueError("`bootstrap_coefs` must have one column per coefficient in `coef`.")
+    if bootstrap_coefs.ndim != 2 or bootstrap_coefs.shape[1] not in (3, 4):
+        raise ValueError("`bootstrap_coefs` must be a 2-D array with 3 columns (no interaction) "
+                         "or 4 columns (with interaction).")
+    coef = bootstrap_coefs.mean(axis=0)  # model coefficients: mean of the bootstrap coefficients
     interaction = coef.size == 4
 
     data = df[[y_col, x_col, g_col]].dropna()
@@ -245,7 +233,7 @@ def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64]
             columns.append(v * grid)
         G = np.column_stack(columns)
 
-        fitted = G @ coef                     # line from the full-data fit
+        fitted = G @ coef                     # line from the mean bootstrap coefficients
         boot_lines = bootstrap_coefs @ G.T    # one line per bootstrap sample
         lower, upper = np.percentile(boot_lines, [100 * alpha, 100 * (1 - alpha)], axis=0)
 
@@ -257,7 +245,7 @@ def plot_ancova_fit(df: pd.DataFrame, coef, bootstrap_coefs: NDArray[np.float64]
 
     # One legend entry per group, showing the line drawn over its band
     ax.legend(handles, names, handler_map={tuple: HandlerTuple(ndivide=None)},
-              title=f"Fitted line and {level:.0%} bootstrap CI", alignment="left",
+              title=f"Mean bootstrap fit and {level:.0%} CI", alignment="left",
               frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
     ax.set_xlabel(x_label)
     ax.set_ylabel(y_col)
