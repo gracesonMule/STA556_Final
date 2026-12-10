@@ -67,18 +67,18 @@ Plotting the `IMDb Rating` by `is_action` does not show much difference in `IMDb
 plot_votes_hist_by_is_action(df=imdb_clean)
 ```
 
-Plotting the $log(\log \text{Num Votes})$ histograms separated by whether movie is an action film or not does show a difference in the distribution of $log(\log \text{Num Votes})$ and the mean. Based on these results, `Num Votes` seemed like promosing predictor to explore.
+Plotting the $\log \text{Num Votes}$ histograms separated by whether movie is an action film or not does show a difference in the distribution of $\log \text{Num Votes}$ and the mean. Based on these results, `Num Votes` seemed like promosing predictor to explore.
 
 ```{python}
 #| echo: False
 plot_rating_vs_votes(df=imdb_clean)
 ```
 
-Plotting the $log(\log \text{Num Votes})$ against the `IMDb Rating`, separated by `is_action` shows an interesting relationship. Visually, it appears that the $log(\log \text{Num Votes})$ can be used to predict `IMDb Rating` in a linear model. Additionaly, it also seems that wether or not it is an action film affects the slope.
+Plotting the $\log \text{Num Votes}$ against the `IMDb Rating`, separated by `is_action` shows an interesting relationship. Visually, it appears that the $\log \text{Num Votes}$ can be used to predict `IMDb Rating` in a linear model. Additionaly, it also seems that wether or not it is an action film affects the slope.
 
 # Model Fitting
 
-Based on the information in the EDA section, the ANCOVA model is constructed using $log(\log \text{Num Votes})$ and `is_action`. Because it visually appeared that action movies have a different slope than non-action movies, an intercept term is considered. The model coefficients are fit using 2000 boostrap replicants where the data is sampled with replacement 2000 times and new model coefficients are estimated each time. The coefficients chosen are the mean of the bootstrap replicants. The full model coeffecients along with the bootstrap standard error and confidence intervals are reported below.
+Based on the information in the EDA section, the ANCOVA model is constructed using $\log \text{Num Votes}$ and `is_action`. Because it visually appeared that action movies have a different slope than non-action movies, an intercept term is considered. The model coefficients are fit using 2000 boostrap replicants where the data is sampled with replacement 2000 times and new model coefficients are estimated each time. The coefficients chosen are the mean of the bootstrap replicants. The full model coeffecients along with the bootstrap standard error and confidence intervals are reported below.
 
 ```{python}
 #| echo: False
@@ -91,6 +91,8 @@ boot = bootstrap_ancova_coefs(data, n_samples=2000, y_col="IMDb Rating",
                               x_col="log_votes", g_col="is_action")
 boot_summary = summarize_bootstrap(boot, names=["(Intercept)", "is_action", "log_votes", "is_action:log_votes"])
 print(boot_summary)
+plot_ancova_fit(data, boot, y_col="IMDb Rating", x_col="log_votes", g_col="is_action",
+                x_label="Num Votes (ln)")
 ```
 
-The $log(\log \text{Num Votes})$ coefficients are transformed by exponentiating to interpret values in terms of `Num Votes`. The estimated mean `IMDb Rating` for non-action films is `{python} np.exp(boot_summary["(Intercept)"].values)`. The estimated difference in mean `IMDb Rating` for action films is `{python} np.exp(boot_summary["is_action"].values)` ratings lower. For evey one vote increase in `Num Votes` we expect a `{python} np.exp(boot_summary["log_votes"].values)` `{python} "increase" if np.exp(boot_summary["log_votes"].values) > 0 else "decrease"` in `IMDb rating` for non-action movies. The estimated mean difference in the slope for action movies is `{python} np.exp(boot_summary["is_action:log_votes"].values)` `{python} "more" if np.exp(boot_summary["log_votes"].values) > 0 else "less"` than action films. The bootstrap standard errors for the model are small and none of the 95\% confidence intervals contain 0, meaning that all predictors are significant at the 95\% confidence level.
+The `IMDb Rating` is on a scale of 1-10. As the $\ln \text{Num Votes}$ increases, the `IMDb Rating` increases on average. The estimated slope of the non-action movies is $\hat{\beta}_1 = $ `{python} np.round(boot_summary.iloc[2,0], 4).item()`, meaning that the movies have on average `{python} np.round(boot_summary.iloc[2,0], 4).item()` rating points for every 1-unit increase in the $\ln \text{Num Votes}$. The difference in estimated slopes between the two movie types is $\hat{\beta}_1^{\ast}=$`{python} np.round(boot_summary.iloc[3,0], 4).item()`. This implies that action movies has `{python} np.round(boot_summary.iloc[3,0], 4).item()` higher increase in `IMDb Rating` for every 1-unit increase in $\ln \text{Num Votes}$. These parameter values were all significant at the 5\% significance level as 0 is not included in the 95\% confidence intervals.
