@@ -290,13 +290,13 @@ def plot_votes_hist_by_is_action(df: pd.DataFrame, response: str = "Num Votes", 
 
     data = [df.loc[df[col] == v, response].dropna().to_numpy() for v in (0, 1)]
 
+    # Natural log of the values, so the x-axis shows ln(response)
+    if log_x:
+        data = [np.log(d[d > 0]) for d in data]
+
     # Shared bin edges so the two histograms line up
     all_vals = np.concatenate(data)
-    if log_x:
-        all_vals = all_vals[all_vals > 0]
-        edges = np.logspace(np.log10(all_vals.min()), np.log10(all_vals.max()), bins + 1)
-    else:
-        edges = np.linspace(all_vals.min(), all_vals.max(), bins + 1)
+    edges = np.linspace(all_vals.min(), all_vals.max(), bins + 1)
 
     _, ax = plt.subplots(figsize=(7, 4))
 
@@ -306,11 +306,10 @@ def plot_votes_hist_by_is_action(df: pd.DataFrame, response: str = "Num Votes", 
                 label=f"{lab} (n={d.size})")
 
         mean = d.mean()
-        ax.axvline(mean, color=c, linestyle="--", linewidth=2, label=f"{lab} mean = {mean:,.0f}")
+        mean_text = f"{mean:.2f}" if log_x else f"{mean:,.0f}"
+        ax.axvline(mean, color=c, linestyle="--", linewidth=2, label=f"{lab} mean = {mean_text}")
 
-    if log_x:
-        ax.set_xscale("log")
-    ax.set_xlabel(response + (" (log10)" if log_x else ""))
+    ax.set_xlabel(response + (" (ln)" if log_x else ""))
     ax.set_ylabel("Number of titles")
     ax.yaxis.get_major_locator().set_params(integer=True)  # whole-number counts only
     ax.legend(frameon=False)
@@ -365,12 +364,11 @@ def plot_rating_vs_votes(df: pd.DataFrame, x: str = "Num Votes", y: str = "IMDb 
         sub = df.loc[df[col] == v, [x, y]].dropna()
         if log_x:
             sub = sub[sub[x] > 0]
-        ax.scatter(sub[x], sub[y], s=30, color=c, alpha=0.6, edgecolor="white", linewidth=0.6,
-                   label=f"{lab} (n={len(sub)})")
+        x_vals = np.log(sub[x]) if log_x else sub[x]  # natural log
+        ax.scatter(x_vals, sub[y], s=30, color=c, alpha=0.6, edgecolor="white", linewidth=0.6,
+                label=f"{lab} (n={len(sub)})")
 
-    if log_x:
-        ax.set_xscale("log")
-    ax.set_xlabel(x + (" (log10)" if log_x else ""))
+    ax.set_xlabel(x + (" (ln)" if log_x else ""))
     ax.set_ylabel(y)
     ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
     ax.spines[["top", "right"]].set_visible(False)
